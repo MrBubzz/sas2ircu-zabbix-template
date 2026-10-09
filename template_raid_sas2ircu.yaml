@@ -1,0 +1,440 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: a087e6d2dcf04e72bff8383999b6c039
+      name: 'Templates/Server hardware'
+  templates:
+    - uuid: b3d08ef03ee347dc82e085818d24a597
+      template: 'RAID sas2ircu by Zabbix Agent Active'
+      name: 'RAID sas2ircu by Zabbix Agent Active'
+      description: |
+        Monitoring of LSI/Avago/Broadcom SAS2/SAS3 RAID controllers in IR mode
+        (Integrated RAID) using the sas2ircu_zabbix.py script and the sas2ircu utility.
+
+        Host prerequisites:
+        - sas2ircu_zabbix.py script deployed in /etc/zabbix/scripts/
+        - UserParameters defined in /etc/zabbix/zabbix_agent2.d/sas2ircu.conf
+        - sudoers entry allowing the zabbix user to run the script
+
+        Disk and volume states are stored as numbers and displayed as text
+        through the value maps "sas2ircu disk state" and "sas2ircu volume state".
+
+        Macros (override them at host level if needed):
+        - {$SAS2IRCU.CONTROLLER}: controller index passed to sas2ircu (default 0)
+        - {$SAS2IRCU.DATA.INTERVAL}: polling interval of the raw data item
+        - {$SAS2IRCU.NODATA.TIMEOUT}: delay before the "no data" alert
+        - {$SAS2IRCU.LLD.INTERVAL} / {$SAS2IRCU.LLD.LIFETIME}: discovery interval and
+          how long lost disks/volumes are kept
+        - {$SAS2IRCU.DISK.MODEL.MATCHES} / {$SAS2IRCU.DISK.MODEL.NOT_MATCHES}: disk filter
+        - {$SAS2IRCU.VOLUME.MATCHES} / {$SAS2IRCU.VOLUME.NOT_MATCHES}: volume filter
+
+        A template can only be linked once per host: to monitor a second controller,
+        clone the template and set {$SAS2IRCU.CONTROLLER} on the clone.
+      groups:
+        - name: 'Templates/Server hardware'
+      items:
+        - uuid: 95d599fc1f694e1dbc142d0ca6ea858c
+          name: 'RAID controller {$SAS2IRCU.CONTROLLER}: Get data'
+          type: ZABBIX_ACTIVE
+          key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+          delay: '{$SAS2IRCU.DATA.INTERVAL}'
+          history: 1d
+          value_type: TEXT
+          description: 'Raw JSON output of sas2ircu_zabbix.py (data mode). Master item for all dependent items.'
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 81f1eaae37e24cd2a3bb602b1e0227e9
+              expression: 'nodata(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.get[{$SAS2IRCU.CONTROLLER}],{$SAS2IRCU.NODATA.TIMEOUT})=1'
+              name: 'RAID controller {$SAS2IRCU.CONTROLLER}: No data received for {$SAS2IRCU.NODATA.TIMEOUT}'
+              priority: WARNING
+              description: 'No data received from the script. Check the sudoers entry, the UserParameter file, the sas2ircu binary path and the agent log.'
+              tags:
+                - tag: scope
+                  value: availability
+      discovery_rules:
+        - uuid: 4f2050c1cfd14244b7b12f25b5f16749
+          name: 'RAID physical disk discovery'
+          type: ZABBIX_ACTIVE
+          key: 'sas2ircu.discovery.disks[{$SAS2IRCU.CONTROLLER}]'
+          delay: '{$SAS2IRCU.LLD.INTERVAL}'
+          lifetime: '{$SAS2IRCU.LLD.LIFETIME}'
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#MODEL}'
+                value: '{$SAS2IRCU.DISK.MODEL.MATCHES}'
+                formulaid: A
+              - macro: '{#MODEL}'
+                value: '{$SAS2IRCU.DISK.MODEL.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+                formulaid: B
+          description: 'Discovers the physical disks attached to the controller.'
+          item_prototypes:
+            - uuid: 18ab9ade3a624827abf4faee809b6fc8
+              name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Firmware'
+              type: DEPENDENT
+              key: 'sas2ircu.disk.firmware[{#ENCLOSURE},{#SLOT}]'
+              delay: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.disks[?(@.enclosure==''{#ENCLOSURE}'' && @.slot==''{#SLOT}'')].firmware.first()'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: diskslot
+                  value: '{#ENCLOSURE}:{#SLOT}'
+            - uuid: 8329e5451c9d47718e9f8b4ed4964859
+              name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Model'
+              type: DEPENDENT
+              key: 'sas2ircu.disk.model[{#ENCLOSURE},{#SLOT}]'
+              delay: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.disks[?(@.enclosure==''{#ENCLOSURE}'' && @.slot==''{#SLOT}'')].model.first()'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: diskslot
+                  value: '{#ENCLOSURE}:{#SLOT}'
+            - uuid: c59f5a94a3964c4790d653d6413a7df5
+              name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Serial number'
+              type: DEPENDENT
+              key: 'sas2ircu.disk.serial[{#ENCLOSURE},{#SLOT}]'
+              delay: '0'
+              value_type: CHAR
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.disks[?(@.enclosure==''{#ENCLOSURE}'' && @.slot==''{#SLOT}'')].serial.first()'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: diskslot
+                  value: '{#ENCLOSURE}:{#SLOT}'
+              trigger_prototypes:
+                - uuid: cca92186345247fca1034c5020d1d173
+                  expression: 'change(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.serial[{#ENCLOSURE},{#SLOT}])=1 and length(last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.serial[{#ENCLOSURE},{#SLOT}]))>0'
+                  name: 'Disk [{#ENCLOSURE}:{#SLOT}]: Disk has been replaced'
+                  opdata: 'New serial: {ITEM.LASTVALUE1}'
+                  priority: INFO
+                  description: 'The serial number in this slot has changed. Close the event manually once acknowledged.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: notice
+            - uuid: c01733f3157e433d8f4cd990b65356ed
+              name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Size'
+              type: DEPENDENT
+              key: 'sas2ircu.disk.size[{#ENCLOSURE},{#SLOT}]'
+              delay: '0'
+              units: B
+              description: 'Disk size. The script reports MB, converted to bytes.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.disks[?(@.enclosure==''{#ENCLOSURE}'' && @.slot==''{#SLOT}'')].size_mb.first()'
+                - type: MULTIPLIER
+                  parameters:
+                    - '1048576'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: diskslot
+                  value: '{#ENCLOSURE}:{#SLOT}'
+            - uuid: 9224ebce1785457992d7817723f0d788
+              name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: State'
+              type: DEPENDENT
+              key: 'sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}]'
+              delay: '0'
+              valuemap:
+                name: 'sas2ircu disk state'
+              description: |
+                Physical disk state, stored as a number (see value map "sas2ircu disk state").
+                A disk that disappears from the sas2ircu output is reported as Missing.
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.disks[?(@.enclosure==''{#ENCLOSURE}'' && @.slot==''{#SLOT}'')].state_code.first()'
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: MIS
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var c = String(value).toUpperCase().trim();
+                      var p = c.match(/\(([A-Z]+)\)/);
+                      if (p) { c = p[1]; }
+                      var m = {OPT: 0, HSP: 1, RDY: 2, AVL: 3, SBY: 4, RBLD: 5, OSY: 6, DGD: 7, MIS: 8, FLD: 9};
+                      return m.hasOwnProperty(c) ? m[c] : 10;
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: health
+                - tag: diskslot
+                  value: '{#ENCLOSURE}:{#SLOT}'
+              trigger_prototypes:
+                - uuid: 33cef2193c134784bf1eaf572018b317
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=8 or last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=9'
+                  name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Disk failed or missing'
+                  opdata: 'State: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The disk is reported as Failed or Missing by the controller. Replace it.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: availability
+                - uuid: 9f9435e3b1ae485e8659c29d251fc9ac
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=6 or last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=7'
+                  name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Disk degraded or out of sync'
+                  opdata: 'State: {ITEM.LASTVALUE1}'
+                  priority: AVERAGE
+                  manual_close: 'YES'
+                  dependencies:
+                    - name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Disk failed or missing'
+                      expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=8 or last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=9'
+                  tags:
+                    - tag: scope
+                      value: availability
+                - uuid: a59fda5b933c427db530df5ce5636c17
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=5'
+                  name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Disk is rebuilding'
+                  opdata: 'State: {ITEM.LASTVALUE1}'
+                  priority: INFO
+                  tags:
+                    - tag: scope
+                      value: notice
+                - uuid: 53ceffd7ca90452eab3a99401e212db1
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.disk.state[{#ENCLOSURE},{#SLOT}])=10'
+                  name: 'Disk [{#ENCLOSURE}:{#SLOT}] {#MODEL}: Unknown disk state'
+                  opdata: 'State: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'The state code returned by sas2ircu is not handled by the template. Check the raw data item.'
+                  tags:
+                    - tag: scope
+                      value: notice
+        - uuid: 176c99df671e45eeb53456efd5b8aea6
+          name: 'RAID volume discovery'
+          type: ZABBIX_ACTIVE
+          key: 'sas2ircu.discovery.volumes[{$SAS2IRCU.CONTROLLER}]'
+          delay: '{$SAS2IRCU.LLD.INTERVAL}'
+          lifetime: '{$SAS2IRCU.LLD.LIFETIME}'
+          filter:
+            evaltype: AND
+            conditions:
+              - macro: '{#VOLID}'
+                value: '{$SAS2IRCU.VOLUME.MATCHES}'
+                formulaid: A
+              - macro: '{#VOLID}'
+                value: '{$SAS2IRCU.VOLUME.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+                formulaid: B
+          description: 'Discovers the RAID volumes (IR volumes) of the controller.'
+          item_prototypes:
+            - uuid: 64957dd996d4406e8509fd02124f7206
+              name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Size'
+              type: DEPENDENT
+              key: 'sas2ircu.volume.size[{#VOLID}]'
+              delay: '0'
+              units: B
+              description: 'Volume size. The script reports MB, converted to bytes.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.volumes[?(@.volume_id==''{#VOLID}'')].size_mb.first()'
+                - type: MULTIPLIER
+                  parameters:
+                    - '1048576'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: inventory
+                - tag: raidvolume
+                  value: '{#VOLID}'
+            - uuid: bf443fe51bd345cc9bfcf1a96705eaa0
+              name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Status'
+              type: DEPENDENT
+              key: 'sas2ircu.volume.status[{#VOLID}]'
+              delay: '0'
+              valuemap:
+                name: 'sas2ircu volume state'
+              description: |
+                Volume status, stored as a number (see value map "sas2ircu volume state").
+                A volume that disappears from the sas2ircu output is reported as Missing.
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.volumes[?(@.volume_id==''{#VOLID}'')].status_code.first()'
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: MIS
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var c = String(value).toUpperCase().trim();
+                      var p = c.match(/\(([A-Z]+)\)/);
+                      if (p) { c = p[1]; }
+                      var m = {OKY: 0, ONL: 1, INIT: 2, DGD: 3, MIS: 4, FLD: 5, INA: 6};
+                      return m.hasOwnProperty(c) ? m[c] : 10;
+              master_item:
+                key: 'sas2ircu.get[{$SAS2IRCU.CONTROLLER}]'
+              tags:
+                - tag: component
+                  value: health
+                - tag: raidvolume
+                  value: '{#VOLID}'
+              trigger_prototypes:
+                - uuid: a6ad5bf512224e499985c8c900e79e1d
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=4 or last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=5'
+                  name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Volume failed or missing'
+                  opdata: 'Status: {ITEM.LASTVALUE1}'
+                  priority: DISASTER
+                  description: 'The RAID volume is Failed or Missing. Data on this volume may be lost.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: availability
+                - uuid: 03b4390effb24e20b23a8f7ed283eec6
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=3'
+                  name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Volume degraded'
+                  opdata: 'Status: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The volume lost redundancy. Replace the faulty disk as soon as possible.'
+                  manual_close: 'YES'
+                  dependencies:
+                    - name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Volume failed or missing'
+                      expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=4 or last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=5'
+                  tags:
+                    - tag: scope
+                      value: availability
+                - uuid: 3b89d56f21524cb1a7a852fa20f0eef5
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=6'
+                  name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Volume inactive'
+                  opdata: 'Status: {ITEM.LASTVALUE1}'
+                  priority: AVERAGE
+                  tags:
+                    - tag: scope
+                      value: availability
+                - uuid: a208a18b59d645aa9cbd91df200b59f2
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=2'
+                  name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Volume is initializing'
+                  opdata: 'Status: {ITEM.LASTVALUE1}'
+                  priority: INFO
+                  tags:
+                    - tag: scope
+                      value: notice
+                - uuid: 356ed85bbad64893a36ff83215b42850
+                  expression: 'last(/RAID sas2ircu by Zabbix Agent Active/sas2ircu.volume.status[{#VOLID}])=10'
+                  name: 'RAID [{#VOLID}] ({#RAIDLEVEL}): Unknown volume status'
+                  opdata: 'Status: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'The status code returned by sas2ircu is not handled by the template. Check the raw data item.'
+                  tags:
+                    - tag: scope
+                      value: notice
+      tags:
+        - tag: class
+          value: hardware
+        - tag: target
+          value: raid
+      macros:
+        - macro: '{$SAS2IRCU.CONTROLLER}'
+          value: '0'
+          description: 'Index of the controller queried by sas2ircu (see "sas2ircu LIST").'
+        - macro: '{$SAS2IRCU.DATA.INTERVAL}'
+          value: 5m
+          description: 'Polling interval of the raw data item.'
+        - macro: '{$SAS2IRCU.NODATA.TIMEOUT}'
+          value: 30m
+          description: 'Delay without data before the "No data received" alert.'
+        - macro: '{$SAS2IRCU.LLD.INTERVAL}'
+          value: 1h
+          description: 'Discovery interval for disks and volumes.'
+        - macro: '{$SAS2IRCU.LLD.LIFETIME}'
+          value: 7d
+          description: 'How long items of disks/volumes no longer discovered are kept.'
+        - macro: '{$SAS2IRCU.DISK.MODEL.MATCHES}'
+          value: '.*'
+          description: 'Only disks whose model matches this regex are discovered.'
+        - macro: '{$SAS2IRCU.DISK.MODEL.NOT_MATCHES}'
+          value: CHANGE_IF_NEEDED
+          description: 'Disks whose model matches this regex are ignored.'
+        - macro: '{$SAS2IRCU.VOLUME.MATCHES}'
+          value: '.*'
+          description: 'Only volumes whose ID matches this regex are discovered.'
+        - macro: '{$SAS2IRCU.VOLUME.NOT_MATCHES}'
+          value: CHANGE_IF_NEEDED
+          description: 'Volumes whose ID matches this regex are ignored.'
+      valuemaps:
+        - uuid: 871b2fefcafc40ac9e2c522cdc310da5
+          name: 'sas2ircu disk state'
+          mappings:
+            - value: '0'
+              newvalue: Optimal
+            - value: '1'
+              newvalue: 'Hot spare'
+            - value: '2'
+              newvalue: Ready
+            - value: '3'
+              newvalue: Available
+            - value: '4'
+              newvalue: Standby
+            - value: '5'
+              newvalue: Rebuilding
+            - value: '6'
+              newvalue: 'Out of sync'
+            - value: '7'
+              newvalue: Degraded
+            - value: '8'
+              newvalue: Missing
+            - value: '9'
+              newvalue: Failed
+            - value: '10'
+              newvalue: Unknown
+        - uuid: 7e73033348de4648a46e809f875bd17f
+          name: 'sas2ircu volume state'
+          mappings:
+            - value: '0'
+              newvalue: Okay
+            - value: '1'
+              newvalue: Online
+            - value: '2'
+              newvalue: Initializing
+            - value: '3'
+              newvalue: Degraded
+            - value: '4'
+              newvalue: Missing
+            - value: '5'
+              newvalue: Failed
+            - value: '6'
+              newvalue: Inactive
+            - value: '10'
+              newvalue: Unknown
